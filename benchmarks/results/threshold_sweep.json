@@ -1,0 +1,72 @@
+[
+  {
+    "threshold": 0.8,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "28.6%",
+    "falseHitRate": "1.4%",
+    "totalHitRate": "57.2%",
+    "costSaved": "58.6%",
+    "p95LatencyWithCacheMs": "37ms",
+    "p95LatencyBaselineMs": "887ms"
+  },
+  {
+    "threshold": 0.85,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "28.6%",
+    "falseHitRate": "0%",
+    "totalHitRate": "57.2%",
+    "costSaved": "57.1%",
+    "p95LatencyWithCacheMs": "36ms",
+    "p95LatencyBaselineMs": "887ms"
+  },
+  {
+    "threshold": 0.88,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "28.6%",
+    "falseHitRate": "0%",
+    "totalHitRate": "57.2%",
+    "costSaved": "57.1%",
+    "p95LatencyWithCacheMs": "37ms",
+    "p95LatencyBaselineMs": "887ms"
+  },
+  {
+    "threshold": 0.9,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "28.6%",
+    "falseHitRate": "0%",
+    "totalHitRate": "57.2%",
+    "costSaved": "57.1%",
+    "p95LatencyWithCacheMs": "37ms",
+    "p95LatencyBaselineMs": "887ms"
+  },
+  {
+    "threshold": 0.92,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "24.3%",
+    "falseHitRate": "0%",
+    "totalHitRate": "52.9%",
+    "costSaved": "52.6%",
+    "p95LatencyWithCacheMs": "37ms",
+    "p95LatencyBaselineMs": "887ms"
+  },
+  {
+    "threshold": 0.95,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "12.9%",
+    "falseHitRate": "0%",
+    "totalHitRate": "41.5%",
+    "costSaved": "41.2%",
+    "p95LatencyWithCacheMs": "37ms",
+    "p95LatencyBaselineMs": "887ms"
+  },
+  {
+    "threshold": 0.98,
+    "exactHitRate": "28.6%",
+    "semanticHitRate": "0%",
+    "falseHitRate": "0%",
+    "totalHitRate": "28.6%",
+    "costSaved": "26.8%",
+    "p95LatencyWithCacheMs": "37ms",
+    "p95LatencyBaselineMs": "887ms"
+  }
+]
