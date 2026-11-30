@@ -78,7 +78,7 @@ In a production environment using Upstash Redis and Supabase pgvector, the dual-
 
 ## Benchmarks (Open-Source Library)
 
-These benchmarks use local in-memory stores and mock embedding providers to test the core routing logic. They do not reflect network latency of live cloud APIs.
+These benchmarks use local in-memory stores with real 384-dimensional all-MiniLM-L6-v2 embeddings on 1,000 QQP pairs to test the core routing logic. They do not reflect network latency of live cloud APIs.
 
 Evaluated on **1,000 authentic pairs from the Quora Question Pairs (QQP) dataset** (500 true duplicate paraphrases and 500 non-duplicate lookalikes, totaling 1,350 evaluated queries) with dense 384-dimensional embeddings from HuggingFace's `sentence-transformers/all-MiniLM-L6-v2`. Raw benchmark records are in [`benchmarks/results/`](file:///Users/ankith/Projects/llm-caching-layer/benchmarks/results/).
 
