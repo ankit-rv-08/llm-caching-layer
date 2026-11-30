@@ -1,10 +1,26 @@
 {
   "name": "llm-caching-layer",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.0.0",
+  "description": "Production dual-cache (exact Redis + semantic pgvector) LLM routing middleware",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack",
+    "build:lib": "tsup src/index.ts --format cjs,esm --dts --clean",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
@@ -28,6 +44,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.0",
     "tailwindcss": "^4",
+    "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vite": "^8.4.0",
