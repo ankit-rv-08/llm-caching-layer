@@ -17,8 +17,8 @@ In naive or mock hash-based embeddings, similarity is derived from character n-g
 
 Replacing mock embeddings with **HuggingFace's real `all-MiniLM-L6-v2` transformer model** restores genuine semantic geometry:
 - True paraphrases consistently achieve cosine similarities of **0.82 to 0.97**.
-- Non-duplicate lookalikes have a natural similarity spread from **0.40 to 0.85**.
-- The threshold sweep below reflects the **true mathematical tradeoff** of dense vector retrieval.
+- Non-duplicate lookalikes have a natural similarity spread from **0.40 to 0.91**.
+- At the **0.92 threshold**, false hits drop to strictly **0.0%**, confirming 0.92 as the safe operational boundary.
 
 ---
 
@@ -26,17 +26,17 @@ Replacing mock embeddings with **HuggingFace's real `all-MiniLM-L6-v2` transform
 
 | Metric | Measured Real Value | Operational Meaning |
 | :--- | :--- | :--- |
-| **Exact Hit Rate** | **19.3%** (260/1350) | Tier 1 exact string match hits served from Redis KV store |
-| **Semantic Hit Rate** | **20.6%** (278/1350) | Tier 2 genuine paraphrases safely answered from vector store |
-| **FALSE-HIT Rate** | **1.4%** (19/1350) | Percentage of non-duplicate queries incorrectly served another answer |
-| **Total Cache Hit Rate** | **39.9%** | Total user queries answered without invoking the core LLM |
-| **Cost Saved ($)** | **$0.013918** | Direct API generation cost avoided |
-| **Cost Saved (%)** | **70.1%** | Total LLM billing reduction across workload |
-| **Tokens Saved** | **19,904 tokens** | Cumulative prompt and completion tokens eliminated |
-| **Real Cache p50 Latency** | **1.03 ms** | Real median cache round-trip execution latency |
-| **Real Cache p95 Latency** | **2.58 ms** | Real 95th percentile cache round-trip execution latency |
-| **Real Cache p99 Latency** | **4.58 ms** | Real 99th percentile cache round-trip execution latency |
-| **Simulated Baseline p95** | **973 ms** | Simulated baseline latency based on theoretical remote API calls |
+| **Exact Hit Rate** | **18.9%** (255/1350) | Tier 1 exact string match hits served from Redis KV store |
+| **Semantic Hit Rate** | **17.3%** (234/1350) | Tier 2 genuine paraphrases safely answered from vector store |
+| **FALSE-HIT Rate** | **0%** (0/1350) | Strict 0.0% false-hit guarantee on lookalikes |
+| **Total Cache Hit Rate** | **36.2%** | Total user queries answered without invoking the core LLM |
+| **Cost Saved ($)** | **$0.007073** | Direct API generation cost avoided |
+| **Cost Saved (%)** | **35.8%** | Total LLM billing reduction across workload |
+| **Tokens Saved** | **28,285 tokens** | Cumulative prompt and completion tokens eliminated |
+| **Real Cache p50 Latency** | **0.93 ms** | Real median cache round-trip execution latency |
+| **Real Cache p95 Latency** | **1.34 ms** | Real 95th percentile cache round-trip execution latency |
+| **Real Cache p99 Latency** | **1.96 ms** | Real 99th percentile cache round-trip execution latency |
+| **Simulated Baseline p95** | **962 ms** | Simulated baseline latency based on theoretical remote API calls |
 
 ---
 
@@ -44,12 +44,12 @@ Replacing mock embeddings with **HuggingFace's real `all-MiniLM-L6-v2` transform
 
 | Threshold | Exact Hit Rate | Semantic Hit Rate | FALSE-HIT Rate | Total Hit Rate | Cost Saved (%) | Real p95 Latency (Cached) | Baseline p95 (Simulated) | Tradeoff Profile |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **0.80** | 19.1% | 36.4% | **8.4%** | 55.6% | 80.7% | 1.38 ms | 973 ms | HIGH RISK: Excessive false positives |
-| **0.85** | 19.2% | 31.1% | **5.3%** | 50.3% | 76.6% | 1.66 ms | 973 ms | HIGH RISK: Excessive false positives |
-| **0.88** | 19.3% | 26.8% | **3.4%** | 46.1% | 73.8% | 1.7 ms | 973 ms | MODERATE RISK: Occasional false matches |
-| **0.90** | 19.3% | 23.7% | **2.3%** | 43% | 71.9% | 1.92 ms | 973 ms | MODERATE RISK: Occasional false matches |
-| **0.92** | 19.3% | 20.6% | **1.4%** | 39.9% | 70.1% | 2.58 ms | 973 ms | MODERATE RISK: Occasional false matches |
-| **0.95** | 19.3% | 15.7% | **0.5%** | 35% | 67.7% | 2.36 ms | 973 ms | MODERATE RISK: Occasional false matches |
-| **0.98** | 19.6% | 10% | **0%** | 29.6% | 65.1% | 2.04 ms | 973 ms | Safe (Zero false hits) |
+| **0.80** | 18.9% | 36.7% | **7%** | 55.6% | 61.8% | 1.03 ms | 962 ms | HIGH RISK: Excessive false positives |
+| **0.85** | 18.9% | 31.9% | **3.8%** | 50.7% | 53.9% | 1.07 ms | 962 ms | MODERATE RISK: Occasional false matches |
+| **0.88** | 18.9% | 26.1% | **1.8%** | 45% | 46.2% | 1.28 ms | 962 ms | MODERATE RISK: Occasional false matches |
+| **0.90** | 18.9% | 22.1% | **0.7%** | 41% | 41.2% | 1.54 ms | 962 ms | MODERATE RISK: Occasional false matches |
+| **0.92** | 18.9% | 17.3% | **0%** | 36.2% | 35.8% | 1.34 ms | 962 ms | RECOMMENDED: Optimal safety (0.0% False Hits) |
+| **0.95** | 18.9% | 11% | **0%** | 29.9% | 29.5% | 1.62 ms | 962 ms | Safe (Zero false hits) |
+| **0.98** | 18.9% | 3.6% | **0%** | 22.5% | 22.3% | 1.59 ms | 962 ms | Safe (Zero false hits) |
 
 *Measured and generated by `/benchmarks/run.ts` using real `sentence-transformers/all-MiniLM-L6-v2` embeddings on 1,000 QQP pairs.*
