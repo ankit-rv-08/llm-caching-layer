@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { pipeline, env } from "@huggingface/transformers";
 import { LLMCache } from "../src/cache";
@@ -41,6 +42,7 @@ export interface RunMetrics {
   exactHitRate: number;
   semanticHitRate: number;
   falseHitRate: number; // falseHits / nonDuplicateQueries (500) * 100
+  paraphraseRecall: number; // semanticHits / duplicateQueries (500) * 100
   totalHitRate: number; // (exactHits + semanticHits) / totalQueries * 100
   missRate: number;
   costSavedPercent: number; // (hits / totalQueries) * 100 under uniform per-query cost
@@ -246,6 +248,7 @@ async function runBenchmark() {
     const exactHitRate = Number(((exactHits / totalQueries) * 100).toFixed(1));
     const semanticHitRate = Number(((semanticHits / totalQueries) * 100).toFixed(1));
     const falseHitRate = Number(((falseHits / nonDupCount) * 100).toFixed(1));
+    const paraphraseRecall = Number(((semanticHits / duplicates.length) * 100).toFixed(1));
     const totalHitRate = Number(((validHits / totalQueries) * 100).toFixed(1));
     const missRate = Number(((misses / totalQueries) * 100).toFixed(1));
 
@@ -269,6 +272,7 @@ async function runBenchmark() {
       exactHitRate,
       semanticHitRate,
       falseHitRate,
+      paraphraseRecall,
       totalHitRate,
       missRate,
       costSavedPercent,
@@ -296,14 +300,14 @@ async function runBenchmark() {
 
   const sweepTable = allResults.map((r) => ({
     threshold: r.threshold,
-    exactHitRate: `${r.exactHitRate}%`,
-    semanticHitRate: `${r.semanticHitRate}%`,
-    falseHitRate: `${r.falseHitRate}% (${r.falseHits}/${r.nonDuplicateQueries})`,
-    totalHitRate: `${r.totalHitRate}%`,
-    costSaved: `${r.costSavedPercent}%`,
-    cacheHitP50Ms: `${r.cacheHitLatencyMs.p50}ms`,
-    cacheHitP95Ms: `${r.cacheHitLatencyMs.p95}ms`,
-    semanticHitP95Ms: `${r.semanticHitLatencyMs.p95}ms`,
+    exactHitRate: `${r.exactHitRate.toFixed(1)}%`,
+    semanticHitRate: `${r.semanticHitRate.toFixed(1)}%`,
+    falseHitRate: `${r.falseHitRate.toFixed(1)}% (${r.falseHits}/${r.nonDuplicateQueries})`,
+    paraphraseRecall: `${r.paraphraseRecall.toFixed(1)}% (${r.semanticHits}/${r.duplicateQueries})`,
+    totalHitRate: `${r.totalHitRate.toFixed(1)}%`,
+    costSaved: `${r.costSavedPercent.toFixed(1)}%`,
+    semanticHitP50Ms: `${r.semanticHitLatencyMs.p50.toFixed(2)}ms`,
+    semanticHitP95Ms: `${r.semanticHitLatencyMs.p95.toFixed(2)}ms`,
   }));
 
   fs.writeFileSync(
@@ -312,45 +316,50 @@ async function runBenchmark() {
   );
 
   const m92 = allResults.find((r) => r.threshold === 0.92) || allResults[0];
+  const cpuModel = os.cpus()[0]?.model?.trim() || "local CPU";
 
   let summaryMd = `# Benchmark Results: 1,000 Unfiltered Quora Question Pairs (Xenova/all-MiniLM-L6-v2)
 
-**Embedding Model:** \`Xenova/all-MiniLM-L6-v2\` (384-dimensional dense vectors, synchronous inference in Node.js via \`@huggingface/transformers\`)  
+**Embedding Model:** \`Xenova/all-MiniLM-L6-v2\` (384-dimensional dense vectors, synchronous ONNX inference in Node.js via \`@huggingface/transformers\`)  
+**Hardware:** Embeddings were computed locally using ONNX on ${cpuModel} (${os.platform()} ${os.arch()}).  
 **Dataset:** 1,000 randomly sampled unfiltered pairs from \`SetFit/qqp\` (\`random_state=42\`: ${duplicates.length} duplicate pairs, ${nonDuplicates.length} non-duplicate pairs)  
+**QQP Label Note:** QQP labels contain crowd-sourcing noise; some 'false hits' are actually semantically valid. We report them conservatively.  
 **Workload:** 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).  
-**False-Hit Denominator:** \`falseHits / ${m92.nonDuplicateQueries} non-duplicate queries\`  
+**False-Hit & Recall Definitions:** False-hit rate = \`falseHits / ${m92.nonDuplicateQueries} non-duplicates\`; Paraphrase recall = \`(semantic true hits / ${m92.duplicateQueries} duplicates) * 100\`.  
 **Cost Saved Assumption:** \`(validHits / totalQueries) * 100\`. Assumes uniform cost per query across all LLM calls.  
-**Latency:** Real measured execution time in Node.js, including synchronous query embedding for every Tier 1 miss. (Remote LLM baseline latency is not measured in this offline suite; prior 962ms figures were simulated baseline latency (not measured).)
+**Latency:** Primary metric is semantic-hit p50/p95 (real measured execution time in Node.js for synchronous query embedding + vector search on Tier 1 miss). Remote LLM baseline latency is not measured in this offline suite.
 
 ---
 
-## Summary at Threshold = 0.92
+## Reference Point: Threshold = 0.92
+
+At 0.92, false hits are ${m92.falseHitRate.toFixed(1)}%. For applications requiring <3% false hits, a threshold of 0.95+ is required, at the cost of lower semantic recall. The finding is the tradeoff curve, not a single default.
 
 Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Exact Hit Rate** | ${m92.exactHitRate}% (${m92.exactHits}/${m92.totalQueries}) |
-| **Semantic Hit Rate** | ${m92.semanticHitRate}% (${m92.semanticHits}/${m92.totalQueries}) |
-| **False-Hit Rate (over ${m92.nonDuplicateQueries} non-duplicates)** | ${m92.falseHitRate}% (${m92.falseHits}/${m92.nonDuplicateQueries}) |
-| **Total Hit Rate** | ${m92.totalHitRate}% (${m92.exactHits + m92.semanticHits}/${m92.totalQueries}) |
-| **Cost Saved** | ${m92.costSavedPercent}% (Assumes uniform cost per query across all LLM calls.) |
-| **Cache-Hit p50 Latency** | ${m92.cacheHitLatencyMs.p50} ms |
-| **Cache-Hit p95 Latency** | ${m92.cacheHitLatencyMs.p95} ms |
-| **Semantic-Hit p95 Latency (incl. sync embedding)** | ${m92.semanticHitLatencyMs.p95} ms |
+| **Exact Hit Rate** | ${m92.exactHitRate.toFixed(1)}% (${m92.exactHits}/${m92.totalQueries}) |
+| **Semantic Hit Rate** | ${m92.semanticHitRate.toFixed(1)}% (${m92.semanticHits}/${m92.totalQueries}) |
+| **False-Hit Rate (over ${m92.nonDuplicateQueries} non-duplicates)** | ${m92.falseHitRate.toFixed(1)}% (${m92.falseHits}/${m92.nonDuplicateQueries}) |
+| **Paraphrase Recall (over ${m92.duplicateQueries} duplicates)** | ${m92.paraphraseRecall.toFixed(1)}% (${m92.semanticHits}/${m92.duplicateQueries}) |
+| **Total Hit Rate** | ${m92.totalHitRate.toFixed(1)}% (${m92.exactHits + m92.semanticHits}/${m92.totalQueries}) |
+| **Cost Saved** | ${m92.costSavedPercent.toFixed(1)}% (Assumes uniform cost per query across all LLM calls.) |
+| **Semantic-Hit p50 / p95 Latency (incl. sync embedding)** | ${m92.semanticHitLatencyMs.p50.toFixed(2)} ms / ${m92.semanticHitLatencyMs.p95.toFixed(2)} ms |
+| **Semantic-Hit p99 Latency (incl. sync embedding)** | ${m92.semanticHitLatencyMs.p99.toFixed(2)} ms |
 
 ---
 
 ## Threshold Sweep (0.80 - 0.98)
 
-Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%). Assumes uniform cost per query across all LLM calls.
 
-| Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of ${m92.nonDuplicateQueries} non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 | Cache-Hit p95 | Semantic-Hit p95 (incl. embedding) |
+| Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of ${m92.nonDuplicateQueries} non-dups) | Paraphrase Recall (of ${m92.duplicateQueries} dups) | Total Hit Rate | Cost Saved | Semantic-Hit p50 (ms) | Semantic-Hit p95 (ms) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 `;
 
   for (const r of allResults) {
-    summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate}% | ${r.semanticHitRate}% | ${r.falseHitRate}% (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.totalHitRate}% | ${r.costSavedPercent}% (Assumes uniform cost per query across all LLM calls.) | ${r.cacheHitLatencyMs.p50} ms | ${r.cacheHitLatencyMs.p95} ms | ${r.semanticHitLatencyMs.p95} ms |\n`;
+    summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate.toFixed(1)}% | ${r.semanticHitRate.toFixed(1)}% | ${r.falseHitRate.toFixed(1)}% (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.paraphraseRecall.toFixed(1)}% (${r.semanticHits}/${r.duplicateQueries}) | ${r.totalHitRate.toFixed(1)}% | ${r.costSavedPercent.toFixed(1)}% | ${r.semanticHitLatencyMs.p50.toFixed(2)} ms | ${r.semanticHitLatencyMs.p95.toFixed(2)} ms |\n`;
   }
 
   fs.writeFileSync(path.join(resultsDir, "summary.md"), summaryMd);
