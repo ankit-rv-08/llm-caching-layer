@@ -316,15 +316,17 @@ async function runBenchmark() {
   let summaryMd = `# Benchmark Results: 1,000 Unfiltered Quora Question Pairs (Xenova/all-MiniLM-L6-v2)
 
 **Embedding Model:** \`Xenova/all-MiniLM-L6-v2\` (384-dimensional dense vectors, synchronous inference in Node.js via \`@huggingface/transformers\`)  
-**Dataset:** 1,000 unfiltered pairs from \`SetFit/qqp\` (${duplicates.length} duplicate pairs, ${nonDuplicates.length} non-duplicate pairs)  
-**Evaluation Stream:** ${m92.totalQueries} queries (250 exact repeats, ${duplicates.length} duplicate paraphrases, ${nonDuplicates.length} non-duplicate queries, 100 novel queries)  
+**Dataset:** 1,000 randomly sampled unfiltered pairs from \`SetFit/qqp\` (\`random_state=42\`: ${duplicates.length} duplicate pairs, ${nonDuplicates.length} non-duplicate pairs)  
+**Workload:** 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).  
 **False-Hit Denominator:** \`falseHits / ${m92.nonDuplicateQueries} non-duplicate queries\`  
-**Cost Saved Formula:** \`(validHits / totalQueries) * 100\` under uniform per-query cost  
-**Latency:** Real measured execution time in Node.js, including synchronous query embedding for every Tier 1 miss.
+**Cost Saved Assumption:** \`(validHits / totalQueries) * 100\`. Assumes uniform cost per query across all LLM calls.  
+**Latency:** Real measured execution time in Node.js, including synchronous query embedding for every Tier 1 miss. (Remote LLM baseline latency is not measured in this offline suite; prior 962ms figures were simulated baseline latency (not measured).)
 
 ---
 
 ## Summary at Threshold = 0.92
+
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
 
 | Metric | Measured Value |
 | :--- | :--- |
@@ -332,7 +334,7 @@ async function runBenchmark() {
 | **Semantic Hit Rate** | ${m92.semanticHitRate}% (${m92.semanticHits}/${m92.totalQueries}) |
 | **False-Hit Rate (over ${m92.nonDuplicateQueries} non-duplicates)** | ${m92.falseHitRate}% (${m92.falseHits}/${m92.nonDuplicateQueries}) |
 | **Total Hit Rate** | ${m92.totalHitRate}% (${m92.exactHits + m92.semanticHits}/${m92.totalQueries}) |
-| **Cost Saved** | ${m92.costSavedPercent}% |
+| **Cost Saved** | ${m92.costSavedPercent}% (Assumes uniform cost per query across all LLM calls.) |
 | **Cache-Hit p50 Latency** | ${m92.cacheHitLatencyMs.p50} ms |
 | **Cache-Hit p95 Latency** | ${m92.cacheHitLatencyMs.p95} ms |
 | **Semantic-Hit p95 Latency (incl. sync embedding)** | ${m92.semanticHitLatencyMs.p95} ms |
@@ -341,12 +343,14 @@ async function runBenchmark() {
 
 ## Threshold Sweep (0.80 - 0.98)
 
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
+
 | Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of ${m92.nonDuplicateQueries} non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 | Cache-Hit p95 | Semantic-Hit p95 (incl. embedding) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 `;
 
   for (const r of allResults) {
-    summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate}% | ${r.semanticHitRate}% | ${r.falseHitRate}% (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.totalHitRate}% | ${r.costSavedPercent}% | ${r.cacheHitLatencyMs.p50} ms | ${r.cacheHitLatencyMs.p95} ms | ${r.semanticHitLatencyMs.p95} ms |\n`;
+    summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate}% | ${r.semanticHitRate}% | ${r.falseHitRate}% (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.totalHitRate}% | ${r.costSavedPercent}% (Assumes uniform cost per query across all LLM calls.) | ${r.cacheHitLatencyMs.p50} ms | ${r.cacheHitLatencyMs.p95} ms | ${r.semanticHitLatencyMs.p95} ms |\n`;
   }
 
   fs.writeFileSync(path.join(resultsDir, "summary.md"), summaryMd);

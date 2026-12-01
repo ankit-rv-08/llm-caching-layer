@@ -78,25 +78,27 @@ In a production environment using Upstash Redis and Supabase pgvector, the dual-
 
 ## Benchmarks (Open-Source Library)
 
-These benchmarks use local in-memory stores with real 384-dimensional all-MiniLM-L6-v2 embeddings on 1,000 unfiltered QQP pairs to test the core routing logic. Every Tier 1 exact-cache miss synchronously embeds the incoming query before searching the vector store. They do not reflect network latency of live cloud APIs.
+These benchmarks use local in-memory stores with real 384-dimensional all-MiniLM-L6-v2 embeddings on 1,000 randomly sampled unfiltered QQP pairs (`random_state=42`) to test the core routing logic. Every Tier 1 exact-cache miss synchronously embeds the incoming query before searching the vector store. They do not reflect network latency of live cloud APIs.
 
-Evaluated on **1,000 unfiltered pairs from the Quora Question Pairs (QQP) dataset** (500 duplicate pairs and 500 non-duplicate pairs, totaling 1,350 evaluated queries) with live synchronous embeddings from `Xenova/all-MiniLM-L6-v2`. Raw benchmark records are saved in [`benchmarks/results/benchmark_results.json`](benchmarks/results/benchmark_results.json).
+Evaluated on **1,000 randomly sampled unfiltered pairs from the Quora Question Pairs (QQP) dataset** (`random_state=42`: 500 duplicate pairs and 500 non-duplicate pairs, totaling 1,350 evaluated queries) with live synchronous embeddings from `Xenova/all-MiniLM-L6-v2`. Raw benchmark records are saved in [`benchmarks/results/benchmark_results.json`](benchmarks/results/benchmark_results.json). Remote LLM baseline latency is not measured in this offline suite (any prior 962ms baseline reference was simulated baseline latency (not measured) and is omitted from the tables below).
 
 <!-- BENCHMARK_START -->
 ### 1. Default Configuration (Threshold = 0.92)
 
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
+
 | Metric | Measured Value | Notes |
 | :--- | :--- | :--- |
-| **Exact Hit Rate** | **19%** (257 / 1350 queries) | Served from in-memory KV tier |
-| **Semantic Hit Rate** | **13%** (176 / 1350 queries) | Duplicate paraphrases matched via cosine similarity |
-| **False-Hit Rate** | **3.6%** (18 / 500 non-duplicates) | Non-duplicate queries matched at >= 0.92 (denominator: 500 non-duplicate pairs) |
-| **Total Hit Rate** | **32.1%** (433 / 1350 queries) | Exact + valid semantic hits |
-| **Cost Saved** | **32.1%** | `(hits / totalQueries) * 100` under uniform per-query cost |
-| **Tokens Saved** | **25,980 tokens** | Out of 81,000 total workload tokens |
+| **Exact Hit Rate** | **18.7%** (253 / 1350 queries) | Served from in-memory KV tier |
+| **Semantic Hit Rate** | **13.5%** (182 / 1350 queries) | Duplicate paraphrases matched via cosine similarity |
+| **False-Hit Rate** | **6%** (30 / 500 non-duplicates) | Non-duplicate queries matched at >= 0.92 (denominator: 500 non-duplicate pairs) |
+| **Total Hit Rate** | **32.2%** (435 / 1350 queries) | Exact + valid semantic hits |
+| **Cost Saved** | **32.2%** | `(hits / totalQueries) * 100`. Assumes uniform cost per query across all LLM calls. |
+| **Tokens Saved** | **26,100 tokens** | Out of 81,000 total workload tokens (Assumes uniform cost per query across all LLM calls.) |
 | **Cache-Hit p50 Latency** | **0 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
-| **Cache-Hit p95 Latency** | **10.14 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
-| **Cache-Hit p99 Latency** | **16.21 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
-| **Semantic-Hit p50 / p95 Latency** | **5.96 ms** / **14.99 ms** | Synchronous `all-MiniLM-L6-v2` query embedding + vector search |
+| **Cache-Hit p95 Latency** | **4.51 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
+| **Cache-Hit p99 Latency** | **6.79 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
+| **Semantic-Hit p50 / p95 Latency** | **3.69 ms** / **4.92 ms** | Synchronous `all-MiniLM-L6-v2` query embedding + vector search |
 
 ---
 
@@ -104,15 +106,17 @@ Evaluated on **1,000 unfiltered pairs from the Quora Question Pairs (QQP) datase
 
 All values below are generated directly from [`benchmarks/results/benchmark_results.json`](benchmarks/results/benchmark_results.json). False-hit rate is measured over the **500 unfiltered non-duplicate QQP queries** (`falseHits / 500`).
 
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
+
 | Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of 500 non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 (ms) | Cache-Hit p95 (ms) | Semantic-Hit p95 (ms) |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **0.80** | 19% | 29% | **22.6%** (113/500) | 48.1% | 48.1% | 3.58 ms | 8.29 ms | 9.42 ms |
-| **0.85** | 19% | 23.6% | **14.4%** (72/500) | 42.7% | 42.7% | 4.19 ms | 12.85 ms | 17.69 ms |
-| **0.88** | 19% | 19.2% | **9%** (45/500) | 38.2% | 38.2% | 3.09 ms | 6.19 ms | 8.85 ms |
-| **0.90** | 19% | 16.1% | **6%** (30/500) | 35.2% | 35.2% | 0.01 ms | 7.39 ms | 8.44 ms |
-| **0.92** | 19% | 13% | **3.6%** (18/500) | 32.1% | 32.1% | 0 ms | 10.14 ms | 14.99 ms |
-| **0.95** | 19% | 8.1% | **1.4%** (7/500) | 27.2% | 27.2% | 0 ms | 11.59 ms | 16.82 ms |
-| **0.98** | 19% | 2.6% | **0%** (0/500) | 21.6% | 21.6% | 0 ms | 6.91 ms | 26.85 ms |
+| :---: | :---: | :---: | :---: | :---: | :--- | :---: | :---: | :---: |
+| **0.80** | 18.7% | 29.6% | **26.2%** (131/500) | 48.4% | 48.4% (Assumes uniform cost per query across all LLM calls.) | 3.51 ms | 13.76 ms | 17.68 ms |
+| **0.85** | 18.7% | 23.7% | **18%** (90/500) | 42.4% | 42.4% (Assumes uniform cost per query across all LLM calls.) | 3.14 ms | 7.81 ms | 9.89 ms |
+| **0.88** | 18.7% | 20.1% | **13.2%** (66/500) | 38.8% | 38.8% (Assumes uniform cost per query across all LLM calls.) | 3.54 ms | 8.57 ms | 14.98 ms |
+| **0.90** | 18.7% | 16.9% | **10.2%** (51/500) | 35.6% | 35.6% (Assumes uniform cost per query across all LLM calls.) | 0 ms | 5.81 ms | 7.78 ms |
+| **0.92** | 18.7% | 13.5% | **6%** (30/500) | 32.2% | 32.2% (Assumes uniform cost per query across all LLM calls.) | 0 ms | 4.51 ms | 4.92 ms |
+| **0.95** | 18.7% | 7.6% | **2.8%** (14/500) | 26.4% | 26.4% (Assumes uniform cost per query across all LLM calls.) | 0 ms | 4.34 ms | 5.77 ms |
+| **0.98** | 18.7% | 3% | **0.8%** (4/500) | 21.7% | 21.7% (Assumes uniform cost per query across all LLM calls.) | 0 ms | 4.74 ms | 10.24 ms |
 <!-- BENCHMARK_END -->
 
 ---

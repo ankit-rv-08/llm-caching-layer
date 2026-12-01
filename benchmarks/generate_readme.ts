@@ -9,14 +9,16 @@ function generateBenchmarkSection(results: RunMetrics[]): string {
   let section = `<!-- BENCHMARK_START -->
 ### 1. Default Configuration (Threshold = ${m92.threshold.toFixed(2)})
 
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
+
 | Metric | Measured Value | Notes |
 | :--- | :--- | :--- |
 | **Exact Hit Rate** | **${m92.exactHitRate}%** (${m92.exactHits} / ${m92.totalQueries} queries) | Served from in-memory KV tier |
 | **Semantic Hit Rate** | **${m92.semanticHitRate}%** (${m92.semanticHits} / ${m92.totalQueries} queries) | Duplicate paraphrases matched via cosine similarity |
 | **False-Hit Rate** | **${m92.falseHitRate}%** (${m92.falseHits} / ${m92.nonDuplicateQueries} non-duplicates) | Non-duplicate queries matched at >= ${m92.threshold.toFixed(2)} (denominator: ${m92.nonDuplicateQueries} non-duplicate pairs) |
 | **Total Hit Rate** | **${m92.totalHitRate}%** (${validHits92} / ${m92.totalQueries} queries) | Exact + valid semantic hits |
-| **Cost Saved** | **${m92.costSavedPercent}%** | \`(hits / totalQueries) * 100\` under uniform per-query cost |
-| **Tokens Saved** | **${m92.tokensSaved.toLocaleString()} tokens** | Out of ${m92.tokensWithoutCache.toLocaleString()} total workload tokens |
+| **Cost Saved** | **${m92.costSavedPercent}%** | \`(hits / totalQueries) * 100\`. Assumes uniform cost per query across all LLM calls. |
+| **Tokens Saved** | **${m92.tokensSaved.toLocaleString()} tokens** | Out of ${m92.tokensWithoutCache.toLocaleString()} total workload tokens (Assumes uniform cost per query across all LLM calls.) |
 | **Cache-Hit p50 Latency** | **${m92.cacheHitLatencyMs.p50} ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
 | **Cache-Hit p95 Latency** | **${m92.cacheHitLatencyMs.p95} ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
 | **Cache-Hit p99 Latency** | **${m92.cacheHitLatencyMs.p99} ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
@@ -28,12 +30,14 @@ function generateBenchmarkSection(results: RunMetrics[]): string {
 
 All values below are generated directly from [\`benchmarks/results/benchmark_results.json\`](benchmarks/results/benchmark_results.json). False-hit rate is measured over the **${m92.nonDuplicateQueries} unfiltered non-duplicate QQP queries** (\`falseHits / ${m92.nonDuplicateQueries}\`).
 
+Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (37%), 100 novel (7.4%).
+
 | Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of ${m92.nonDuplicateQueries} non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 (ms) | Cache-Hit p95 (ms) | Semantic-Hit p95 (ms) |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| :---: | :---: | :---: | :---: | :---: | :--- | :---: | :---: | :---: |
 `;
 
   for (const r of results) {
-    section += `| **${r.threshold.toFixed(2)}** | ${r.exactHitRate}% | ${r.semanticHitRate}% | **${r.falseHitRate}%** (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.totalHitRate}% | ${r.costSavedPercent}% | ${r.cacheHitLatencyMs.p50} ms | ${r.cacheHitLatencyMs.p95} ms | ${r.semanticHitLatencyMs.p95} ms |\n`;
+    section += `| **${r.threshold.toFixed(2)}** | ${r.exactHitRate}% | ${r.semanticHitRate}% | **${r.falseHitRate}%** (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.totalHitRate}% | ${r.costSavedPercent}% (Assumes uniform cost per query across all LLM calls.) | ${r.cacheHitLatencyMs.p50} ms | ${r.cacheHitLatencyMs.p95} ms | ${r.semanticHitLatencyMs.p95} ms |\n`;
   }
 
   section += `<!-- BENCHMARK_END -->`;
