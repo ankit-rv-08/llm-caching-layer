@@ -95,9 +95,9 @@ describe("LLMCache unit tests", () => {
       ttlSeconds: 1, // 1 second TTL
     });
 
-    // Write with 1-second TTL directly to KV store
-    await exactStore.set("quick key", "quick value", 1);
-    expect(await exactStore.get("quick key")).toBe("quick value");
+    // Write via LLMCache with configured 1-second TTL
+    await cache.set("quick key", "quick value");
+    expect((await cache.get("quick key"))?.answer).toBe("quick value");
 
     // Wait 1.1s for expiration
     await new Promise((r) => setTimeout(r, 1100));

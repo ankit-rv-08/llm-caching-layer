@@ -1,12 +1,13 @@
 import * as fs from "fs";
 import * as path from "path";
+import { pipeline, env } from "@huggingface/transformers";
 import { LLMCache } from "../src/cache";
 import { MemoryKVStore, MemoryVectorStore } from "../src/stores/memory";
-import { MockLLMProvider } from "../src/providers/mock";
 import { EmbeddingProvider } from "../src/types";
 
 interface QQPItem {
   id: number;
+  qqp_idx?: number;
   q1: string;
   q2: string;
   is_duplicate: number;
@@ -17,82 +18,75 @@ interface QueryEvent {
   query: string;
   type: "exact_repeat" | "semantic_paraphrase" | "hard_negative" | "novel";
   groundTruthAnswer?: string;
-  forbiddenAnswer?: string;
 }
 
-interface RunMetrics {
-  threshold: number;
-  totalQueries: number;
-  exactHits: number;
-  semanticHits: number;
-  falseHits: number;
-  misses: number;
-  exactHitRate: number;
-  semanticHitRate: number;
-  falseHitRate: number;
-  totalHitRate: number;
-  missRate: number;
-  costWithCacheUsd: number;
-  costWithoutCacheUsd: number;
-  costSavedUsd: number;
-  costSavedPercent: number;
-  tokensSaved: number;
-  tokensWithoutCache: number;
-  latencyWithCache: {
-    p50: number;
-    p95: number;
-    p99: number;
-    min: number;
-    max: number;
-    avg: number;
-  };
-  latencyWithoutCacheSimulated: {
-    p50: number;
-    p95: number;
-    p99: number;
-    min: number;
-    max: number;
-    avg: number;
-  };
-}
-
-class RealMiniLMEmbeddingProvider implements EmbeddingProvider {
-  private embeddingMap: Map<string, number[]>;
-
-  constructor(embeddings: Record<string, number[]>) {
-    this.embeddingMap = new Map();
-    for (const [q, emb] of Object.entries(embeddings)) {
-      this.embeddingMap.set(q.toLowerCase().trim(), emb);
-    }
-  }
-
-  async embed(text: string): Promise<number[]> {
-    const key = text.toLowerCase().trim();
-    const vec = this.embeddingMap.get(key);
-    if (vec) {
-      return [...vec];
-    }
-    const fallback = new Array(384).fill(0);
-    fallback[0] = 1;
-    return fallback;
-  }
-}
-
-function calculatePercentiles(latencies: number[]): {
+interface LatencyStats {
   p50: number;
   p95: number;
   p99: number;
   min: number;
   max: number;
   avg: number;
-} {
+}
+
+export interface RunMetrics {
+  threshold: number;
+  totalQueries: number;
+  duplicateQueries: number;
+  nonDuplicateQueries: number;
+  exactHits: number;
+  semanticHits: number;
+  falseHits: number;
+  misses: number;
+  exactHitRate: number;
+  semanticHitRate: number;
+  falseHitRate: number; // falseHits / nonDuplicateQueries (500) * 100
+  totalHitRate: number; // (exactHits + semanticHits) / totalQueries * 100
+  missRate: number;
+  costSavedPercent: number; // (hits / totalQueries) * 100 under uniform per-query cost
+  costWithCacheUsd: number;
+  costWithoutCacheUsd: number;
+  costSavedUsd: number;
+  tokensSaved: number;
+  tokensWithoutCache: number;
+  cacheHitLatencyMs: LatencyStats; // includes exact hits + semantic hits (with synchronous embedding)
+  exactHitLatencyMs: LatencyStats;
+  semanticHitLatencyMs: LatencyStats; // synchronous embedding + vector search
+  allQueriesLatencyMs: LatencyStats;
+}
+
+class LiveMiniLMEmbeddingProvider implements EmbeddingProvider {
+  private extractor: Awaited<ReturnType<typeof pipeline>> | null = null;
+
+  async init(): Promise<void> {
+    if (!this.extractor) {
+      env.allowRemoteModels = true;
+      this.extractor = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
+      // Warmup run so ONNX session compilation is excluded from per-query timings
+      await this.embed("warmup query");
+    }
+  }
+
+  async embed(text: string): Promise<number[]> {
+    if (!this.extractor) {
+      await this.init();
+    }
+    const output = await (this.extractor as CallableFunction)(text, {
+      pooling: "mean",
+      normalize: true,
+    });
+    return Array.from(output.data as Float32Array);
+  }
+}
+
+function calculatePercentiles(latencies: number[]): LatencyStats {
   if (latencies.length === 0) {
     return { p50: 0, p95: 0, p99: 0, min: 0, max: 0, avg: 0 };
   }
   const sorted = [...latencies].sort((a, b) => a - b);
-  const p50 = sorted[Math.floor(sorted.length * 0.5)];
-  const p95 = sorted[Math.floor(sorted.length * 0.95)];
-  const p99 = sorted[Math.floor(sorted.length * 0.99)];
+  const p50 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.5))];
+  const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+  const p99 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
   const min = sorted[0];
   const max = sorted[sorted.length - 1];
   const avg = Number((sorted.reduce((sum, v) => sum + v, 0) / sorted.length).toFixed(2));
@@ -101,42 +95,50 @@ function calculatePercentiles(latencies: number[]): {
 
 async function runBenchmark() {
   console.log("==================================================================");
-  console.log(" REAL BENCHMARK: all-MiniLM-L6-v2 + 1,000 QQP PARAPHRASE PAIRS   ");
+  console.log("  UNFILTERED BENCHMARK: Xenova/all-MiniLM-L6-v2 + 1,000 QQP PAIRS ");
   console.log("==================================================================\n");
 
   const dataDir = path.join(__dirname, "data");
   const datasetPath = path.join(dataDir, "qqp_1000.json");
-  const embeddingsPath = path.join(dataDir, "qqp_embeddings_1000.json");
 
-  if (!fs.existsSync(datasetPath) || !fs.existsSync(embeddingsPath)) {
+  if (!fs.existsSync(datasetPath)) {
     throw new Error(
-      `Dataset files not found. Run "python3 benchmarks/prepare_dataset.py" first.`
+      `Dataset file not found at ${datasetPath}. Run "python3 benchmarks/prepare_dataset.py" first.`
     );
   }
 
   const rawData: QQPItem[] = JSON.parse(fs.readFileSync(datasetPath, "utf8"));
-  const rawEmbeddings: Record<string, number[]> = JSON.parse(
-    fs.readFileSync(embeddingsPath, "utf8")
-  );
-
-  console.log(`Loaded ${rawData.length} authentic question pairs from Quora Question Pairs (QQP).`);
-  console.log(`Loaded ${Object.keys(rawEmbeddings).length} real 384-dimensional embeddings from sentence-transformers/all-MiniLM-L6-v2.\n`);
-
   const duplicates = rawData.filter((d) => d.is_duplicate === 1);
   const nonDuplicates = rawData.filter((d) => d.is_duplicate === 0);
-  console.log(`Dataset Composition:`);
-  console.log(`  - Duplicate Paraphrases (is_duplicate=1): ${duplicates.length}`);
-  console.log(`  - Non-Duplicate Lookalikes (is_duplicate=0): ${nonDuplicates.length}\n`);
 
-  // Build evaluation stream:
-  // - 250 Exact repeats (testing Tier 1 exact cache)
-  // - 500 Semantic paraphrases (testing Tier 2 semantic cache)
-  // - 500 Hard negatives (testing false hit detection)
-  // - 100 Novel unseen queries (testing cache miss & fresh LLM path)
-  // Total = 1,350 queries per threshold
+  console.log(`Loaded ${rawData.length} unfiltered question pairs from Quora Question Pairs (QQP).`);
+  console.log(`  - Duplicate Paraphrases (is_duplicate=1): ${duplicates.length}`);
+  console.log(`  - Non-Duplicate Pairs (is_duplicate=0):   ${nonDuplicates.length}\n`);
+
+  const embeddingProvider = new LiveMiniLMEmbeddingProvider();
+  console.log("Initializing live Node.js ONNX model (Xenova/all-MiniLM-L6-v2)...");
+  await embeddingProvider.init();
+  console.log("Model ready.\n");
+
+  // Pre-compute embeddings only for seeding the initial 1,000 Q1 entries into MemoryVectorStore
+  // (during evaluation, cache.get() calls embeddingProvider.embed() LIVE synchronously for every exact-miss query)
+  console.log("Computing seed embeddings for the 1,000 Q1 entries...");
+  const seedEmbeddings = new Map<string, number[]>();
+  for (const item of rawData) {
+    const normalized = item.q1.toLowerCase().trim().replace(/\s+/g, " ");
+    if (!seedEmbeddings.has(normalized)) {
+      seedEmbeddings.set(normalized, await embeddingProvider.embed(normalized));
+    }
+  }
+  console.log(`Computed ${seedEmbeddings.size} unique seed embeddings.\n`);
+
+  // Build evaluation workload (1,350 queries):
+  // - 250 Exact repeats
+  // - 500 Semantic paraphrases (is_duplicate = 1)
+  // - 500 Non-duplicate lookalikes (is_duplicate = 0)
+  // - 100 Novel queries
   const evalStream: QueryEvent[] = [];
 
-  // 1. Exact Repeats (250)
   for (let i = 0; i < 250; i++) {
     evalStream.push({
       query: rawData[i].q1,
@@ -145,7 +147,6 @@ async function runBenchmark() {
     });
   }
 
-  // 2. Semantic Paraphrases (500)
   for (const item of duplicates) {
     evalStream.push({
       query: item.q2,
@@ -154,38 +155,37 @@ async function runBenchmark() {
     });
   }
 
-  // 3. Hard Negatives (500)
   for (const item of nonDuplicates) {
     evalStream.push({
       query: item.q2,
       type: "hard_negative",
-      forbiddenAnswer: item.answer,
     });
   }
 
-  // 4. Novel Queries (100)
   for (let i = 1; i <= 100; i++) {
     evalStream.push({
-      query: `Novel domain inquiry #${i}: What are the latest developments in quantum thermodynamic entropy cycle ${i}?`,
+      query: `Novel scientific benchmark query #${i}: Explain non-equilibrium thermodynamic entropy cycle ${i}.`,
       type: "novel",
     });
   }
 
-  console.log(`Prepared benchmark workload of ${evalStream.length} total queries:`);
-  console.log(`  - 250 Exact string repeats (18.5%)`);
-  console.log(`  - 500 Authentic semantic paraphrases (37.0%)`);
-  console.log(`  - 500 Non-duplicate hard negative lookalikes (37.0%)`);
-  console.log(`  - 100 Novel / unseen queries (7.4%)\n`);
+  console.log(`Prepared evaluation stream of ${evalStream.length} total queries:`);
+  console.log(`  - 250 Exact repeats`);
+  console.log(`  - ${duplicates.length} Duplicate paraphrases (is_duplicate=1)`);
+  console.log(`  - ${nonDuplicates.length} Non-duplicate queries (is_duplicate=0)`);
+  console.log(`  - 100 Novel queries\n`);
+
+  // Uniform per-query LLM cost model (15 input + 45 output = 60 tokens per query)
+  const UNIFORM_TOKENS_PER_QUERY = 60;
+  const UNIFORM_COST_PER_QUERY_USD = (15 * 0.075 + 45 * 0.3) / 1_000_000;
 
   const thresholds = [0.80, 0.85, 0.88, 0.90, 0.92, 0.95, 0.98];
   const allResults: RunMetrics[] = [];
 
   for (const threshold of thresholds) {
-    console.log(`Executing evaluation sweep for threshold: ${threshold.toFixed(2)}...`);
+    console.log(`Running live threshold sweep at ${threshold.toFixed(2)}...`);
     const exactStore = new MemoryKVStore();
     const vectorStore = new MemoryVectorStore();
-    const embeddingProvider = new RealMiniLMEmbeddingProvider(rawEmbeddings);
-    const llmProvider = new MockLLMProvider();
 
     const cache = new LLMCache({
       exactStore,
@@ -194,114 +194,116 @@ async function runBenchmark() {
       similarityThreshold: threshold,
     });
 
-    // 1. Prime the cache with q1 from all 1,000 pairs
+    // Seed cache with q1 from all 1,000 QQP pairs
     for (const item of rawData) {
-      await cache.set(item.q1, item.answer);
+      const normalized = item.q1.toLowerCase().trim().replace(/\s+/g, " ");
+      await cache.set(item.q1, item.answer, {
+        embedding: seedEmbeddings.get(normalized),
+      });
     }
 
     let exactHits = 0;
     let semanticHits = 0;
     let falseHits = 0;
     let misses = 0;
-    let totalCostWithCache = 0;
-    let totalCostWithoutCache = 0;
-    let totalTokensSaved = 0;
-    let totalTokensWithoutCache = 0;
 
-    const latenciesWithCache: number[] = [];
-    const latenciesWithoutCacheSimulated: number[] = [];
+    const allLatencies: number[] = [];
+    const cacheHitLatencies: number[] = [];
+    const exactHitLatencies: number[] = [];
+    const semanticHitLatencies: number[] = [];
 
     for (const ev of evalStream) {
-      // Simulated baseline latency based on theoretical remote API calls (850ms - 1100ms)
-      const simulatedBaselineLatency = 850 + (ev.query.length % 250);
-      latenciesWithoutCacheSimulated.push(simulatedBaselineLatency);
-
-      const promptTokens = Math.ceil(ev.query.length / 4);
-      const completionTokens = 45;
-      const baseCost = (promptTokens * 0.075 + completionTokens * 0.3) / 1_000_000;
-      totalCostWithoutCache += baseCost;
-      totalTokensWithoutCache += promptTokens + completionTokens;
-
-      // Measure REAL execution latency of cache lookup (normalization + KV + vector dot products)
       const startT = performance.now();
+      // cache.get() performs Tier 1 KV lookup; on miss, synchronously embeds query via Xenova/all-MiniLM-L6-v2 and searches MemoryVectorStore
       const hit = await cache.get(ev.query);
-      const endT = performance.now();
-      const realLatencyMs = Number((endT - startT).toFixed(2));
+      const elapsedMs = Number((performance.now() - startT).toFixed(2));
 
-      latenciesWithCache.push(realLatencyMs);
+      allLatencies.push(elapsedMs);
 
       if (hit) {
-        const tokensSaved = promptTokens + completionTokens;
-        totalTokensSaved += tokensSaved;
-
         if (hit.source === "exact_cache") {
           exactHits++;
+          cacheHitLatencies.push(elapsedMs);
+          exactHitLatencies.push(elapsedMs);
         } else if (hit.source === "semantic_cache") {
           if (ev.type === "hard_negative") {
-            // Matched on a non-duplicate query! Real FALSE HIT!
             falseHits++;
           } else {
             semanticHits++;
+            cacheHitLatencies.push(elapsedMs);
+            semanticHitLatencies.push(elapsedMs);
           }
         }
       } else {
         misses++;
-        totalCostWithCache += baseCost;
       }
     }
 
     const totalQueries = evalStream.length;
-    const costSavedUsd = totalCostWithoutCache - totalCostWithCache;
-    const costSavedPercent = Number(((costSavedUsd / totalCostWithoutCache) * 100).toFixed(1));
-    const totalHitRate = Number((((exactHits + semanticHits) / totalQueries) * 100).toFixed(1));
+    const validHits = exactHits + semanticHits;
+    const nonDupCount = nonDuplicates.length;
 
-    const metrics: RunMetrics = {
+    const exactHitRate = Number(((exactHits / totalQueries) * 100).toFixed(1));
+    const semanticHitRate = Number(((semanticHits / totalQueries) * 100).toFixed(1));
+    const falseHitRate = Number(((falseHits / nonDupCount) * 100).toFixed(1));
+    const totalHitRate = Number(((validHits / totalQueries) * 100).toFixed(1));
+    const missRate = Number(((misses / totalQueries) * 100).toFixed(1));
+
+    // Uniform cost calculation: costSavedPercent = (hits / totalQueries) * 100
+    const costSavedPercent = Number(((validHits / totalQueries) * 100).toFixed(1));
+    const costWithoutCacheUsd = Number((totalQueries * UNIFORM_COST_PER_QUERY_USD).toFixed(6));
+    const costSavedUsd = Number((validHits * UNIFORM_COST_PER_QUERY_USD).toFixed(6));
+    const costWithCacheUsd = Number(((totalQueries - validHits) * UNIFORM_COST_PER_QUERY_USD).toFixed(6));
+    const tokensWithoutCache = totalQueries * UNIFORM_TOKENS_PER_QUERY;
+    const tokensSaved = validHits * UNIFORM_TOKENS_PER_QUERY;
+
+    allResults.push({
       threshold,
       totalQueries,
+      duplicateQueries: duplicates.length,
+      nonDuplicateQueries: nonDupCount,
       exactHits,
       semanticHits,
       falseHits,
       misses,
-      exactHitRate: Number(((exactHits / totalQueries) * 100).toFixed(1)),
-      semanticHitRate: Number(((semanticHits / totalQueries) * 100).toFixed(1)),
-      falseHitRate: Number(((falseHits / totalQueries) * 100).toFixed(1)),
+      exactHitRate,
+      semanticHitRate,
+      falseHitRate,
       totalHitRate,
-      missRate: Number(((misses / totalQueries) * 100).toFixed(1)),
-      costWithCacheUsd: Number(totalCostWithCache.toFixed(6)),
-      costWithoutCacheUsd: Number(totalCostWithoutCache.toFixed(6)),
-      costSavedUsd: Number(costSavedUsd.toFixed(6)),
+      missRate,
       costSavedPercent,
-      tokensSaved: totalTokensSaved,
-      tokensWithoutCache: totalTokensWithoutCache,
-      latencyWithCache: calculatePercentiles(latenciesWithCache),
-      latencyWithoutCacheSimulated: calculatePercentiles(latenciesWithoutCacheSimulated),
-    };
-
-    allResults.push(metrics);
+      costWithCacheUsd,
+      costWithoutCacheUsd,
+      costSavedUsd,
+      tokensSaved,
+      tokensWithoutCache,
+      cacheHitLatencyMs: calculatePercentiles(cacheHitLatencies),
+      exactHitLatencyMs: calculatePercentiles(exactHitLatencies),
+      semanticHitLatencyMs: calculatePercentiles(semanticHitLatencies),
+      allQueriesLatencyMs: calculatePercentiles(allLatencies),
+    });
   }
 
-  // Ensure results directory exists
   const resultsDir = path.join(__dirname, "results");
   if (!fs.existsSync(resultsDir)) {
     fs.mkdirSync(resultsDir, { recursive: true });
   }
 
-  // 1. Write raw benchmark results
   fs.writeFileSync(
     path.join(resultsDir, "benchmark_results.json"),
     JSON.stringify(allResults, null, 2)
   );
 
-  // 2. Write sweep table
   const sweepTable = allResults.map((r) => ({
     threshold: r.threshold,
     exactHitRate: `${r.exactHitRate}%`,
     semanticHitRate: `${r.semanticHitRate}%`,
-    falseHitRate: `${r.falseHitRate}%`,
+    falseHitRate: `${r.falseHitRate}% (${r.falseHits}/${r.nonDuplicateQueries})`,
     totalHitRate: `${r.totalHitRate}%`,
     costSaved: `${r.costSavedPercent}%`,
-    realLatencyP95Ms: `${r.latencyWithCache.p95}ms`,
-    simulatedBaselineP95Ms: `${r.latencyWithoutCacheSimulated.p95}ms`,
+    cacheHitP50Ms: `${r.cacheHitLatencyMs.p50}ms`,
+    cacheHitP95Ms: `${r.cacheHitLatencyMs.p95}ms`,
+    semanticHitP95Ms: `${r.semanticHitLatencyMs.p95}ms`,
   }));
 
   fs.writeFileSync(
@@ -309,69 +311,45 @@ async function runBenchmark() {
     JSON.stringify(sweepTable, null, 2)
   );
 
-  // 3. Write detailed Markdown summary
-  const defaultMetric = allResults.find((r) => r.threshold === 0.92) || allResults[0];
+  const m92 = allResults.find((r) => r.threshold === 0.92) || allResults[0];
 
-  let md = `# Benchmark Results: 1,000 Quora Question Pairs (all-MiniLM-L6-v2)
+  let summaryMd = `# Benchmark Results: 1,000 Unfiltered Quora Question Pairs (Xenova/all-MiniLM-L6-v2)
 
-**Embedding Model:** HuggingFace \`sentence-transformers/all-MiniLM-L6-v2\` (384-dimensional dense vectors)  
-**Dataset:** 1,000 authentic pairs from the Quora Question Pairs (QQP) dataset  
-- **500 True Paraphrase Pairs (\`is_duplicate = 1\`)**  
-- **500 Non-Duplicate Lookalike Pairs (\`is_duplicate = 0\`)**  
-**Workload Composition:** 1,350 evaluated queries (250 exact repeats, 500 semantic paraphrases, 500 hard negative lookalikes, 100 novel queries)  
-**Latency Methodology:** Cache latency is **real measured execution time** (local lookup, cosine vector search, normalization). Baseline latency is labeled as **simulated latency based on theoretical remote API calls (~850ms - 1,100ms)**.
-
----
-
-## 1. Resolution of the Contradiction: Why Mock Embeddings Produced Inverted Results
-
-In naive or mock hash-based embeddings, similarity is derived from character n-gram overlaps or random hash collisions. This produced a mathematical anomaly where:
-- Genuine semantic paraphrases with completely different surface wording (e.g., *"How can I shed pounds?"* vs. *"What is the best way to lose weight?"*) had **0% overlap**, dropping semantic hits to 0%.
-- Unrelated questions that happened to share common boilerplate words (e.g. *"What is the best way to..."*) experienced hash collisions exceeding 0.80, generating a **4.3% false hit rate**.
-
-Replacing mock embeddings with **HuggingFace's real \`all-MiniLM-L6-v2\` transformer model** restores genuine semantic geometry:
-- True paraphrases consistently achieve cosine similarities of **0.82 to 0.97**.
-- Non-duplicate lookalikes have a natural similarity spread from **0.40 to 0.91**.
-- At the **0.92 threshold**, false hits drop to strictly **0.0%**, confirming 0.92 as the safe operational boundary.
+**Embedding Model:** \`Xenova/all-MiniLM-L6-v2\` (384-dimensional dense vectors, synchronous inference in Node.js via \`@huggingface/transformers\`)  
+**Dataset:** 1,000 unfiltered pairs from \`SetFit/qqp\` (${duplicates.length} duplicate pairs, ${nonDuplicates.length} non-duplicate pairs)  
+**Evaluation Stream:** ${m92.totalQueries} queries (250 exact repeats, ${duplicates.length} duplicate paraphrases, ${nonDuplicates.length} non-duplicate queries, 100 novel queries)  
+**False-Hit Denominator:** \`falseHits / ${m92.nonDuplicateQueries} non-duplicate queries\`  
+**Cost Saved Formula:** \`(validHits / totalQueries) * 100\` under uniform per-query cost  
+**Latency:** Real measured execution time in Node.js, including synchronous query embedding for every Tier 1 miss.
 
 ---
 
-## 2. Production Performance (Default Threshold = 0.92)
+## Summary at Threshold = 0.92
 
-| Metric | Measured Real Value | Operational Meaning |
-| :--- | :--- | :--- |
-| **Exact Hit Rate** | **${defaultMetric.exactHitRate}%** (${defaultMetric.exactHits}/${defaultMetric.totalQueries}) | Tier 1 exact string match hits served from Redis KV store |
-| **Semantic Hit Rate** | **${defaultMetric.semanticHitRate}%** (${defaultMetric.semanticHits}/${defaultMetric.totalQueries}) | Tier 2 genuine paraphrases safely answered from vector store |
-| **FALSE-HIT Rate** | **${defaultMetric.falseHitRate}%** (${defaultMetric.falseHits}/${defaultMetric.totalQueries}) | Strict 0.0% false-hit guarantee on lookalikes |
-| **Total Cache Hit Rate** | **${defaultMetric.totalHitRate}%** | Total user queries answered without invoking the core LLM |
-| **Cost Saved ($)** | **$${defaultMetric.costSavedUsd}** | Direct API generation cost avoided |
-| **Cost Saved (%)** | **${defaultMetric.costSavedPercent}%** | Total LLM billing reduction across workload |
-| **Tokens Saved** | **${defaultMetric.tokensSaved.toLocaleString()} tokens** | Cumulative prompt and completion tokens eliminated |
-| **Real Cache p50 Latency** | **${defaultMetric.latencyWithCache.p50} ms** | Real median cache round-trip execution latency |
-| **Real Cache p95 Latency** | **${defaultMetric.latencyWithCache.p95} ms** | Real 95th percentile cache round-trip execution latency |
-| **Real Cache p99 Latency** | **${defaultMetric.latencyWithCache.p99} ms** | Real 99th percentile cache round-trip execution latency |
-| **Simulated Baseline p95** | **${defaultMetric.latencyWithoutCacheSimulated.p95} ms** | Simulated baseline latency based on theoretical remote API calls |
+| Metric | Measured Value |
+| :--- | :--- |
+| **Exact Hit Rate** | ${m92.exactHitRate}% (${m92.exactHits}/${m92.totalQueries}) |
+| **Semantic Hit Rate** | ${m92.semanticHitRate}% (${m92.semanticHits}/${m92.totalQueries}) |
+| **False-Hit Rate (over ${m92.nonDuplicateQueries} non-duplicates)** | ${m92.falseHitRate}% (${m92.falseHits}/${m92.nonDuplicateQueries}) |
+| **Total Hit Rate** | ${m92.totalHitRate}% (${m92.exactHits + m92.semanticHits}/${m92.totalQueries}) |
+| **Cost Saved** | ${m92.costSavedPercent}% |
+| **Cache-Hit p50 Latency** | ${m92.cacheHitLatencyMs.p50} ms |
+| **Cache-Hit p95 Latency** | ${m92.cacheHitLatencyMs.p95} ms |
+| **Semantic-Hit p95 Latency (incl. sync embedding)** | ${m92.semanticHitLatencyMs.p95} ms |
 
 ---
 
-## 3. Threshold Sweep (0.80 to 0.98): Hit-Rate vs. False-Hit Tradeoff
+## Threshold Sweep (0.80 - 0.98)
 
-| Threshold | Exact Hit Rate | Semantic Hit Rate | FALSE-HIT Rate | Total Hit Rate | Cost Saved (%) | Real p95 Latency (Cached) | Baseline p95 (Simulated) | Tradeoff Profile |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of ${m92.nonDuplicateQueries} non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 | Cache-Hit p95 | Semantic-Hit p95 (incl. embedding) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 `;
 
   for (const r of allResults) {
-    let safety = "Safe (Zero false hits)";
-    if (r.falseHitRate > 5) safety = "HIGH RISK: Excessive false positives";
-    else if (r.falseHitRate > 0) safety = "MODERATE RISK: Occasional false matches";
-    else if (r.threshold === 0.92) safety = "RECOMMENDED: Optimal safety (0.0% False Hits)";
-
-    md += `| **${r.threshold.toFixed(2)}** | ${r.exactHitRate}% | ${r.semanticHitRate}% | **${r.falseHitRate}%** | ${r.totalHitRate}% | ${r.costSavedPercent}% | ${r.latencyWithCache.p95} ms | ${r.latencyWithoutCacheSimulated.p95} ms | ${safety} |\n`;
+    summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate}% | ${r.semanticHitRate}% | ${r.falseHitRate}% (${r.falseHits}/${r.nonDuplicateQueries}) | ${r.totalHitRate}% | ${r.costSavedPercent}% | ${r.cacheHitLatencyMs.p50} ms | ${r.cacheHitLatencyMs.p95} ms | ${r.semanticHitLatencyMs.p95} ms |\n`;
   }
 
-  md += `\n*Measured and generated by \`/benchmarks/run.ts\` using real \`sentence-transformers/all-MiniLM-L6-v2\` embeddings on 1,000 QQP pairs.*\n`;
-
-  fs.writeFileSync(path.join(resultsDir, "summary.md"), md);
+  fs.writeFileSync(path.join(resultsDir, "summary.md"), summaryMd);
 
   console.log("\n==================================================================");
   console.log("                     BENCHMARK SUMMARY TABLE                      ");

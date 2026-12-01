@@ -87,7 +87,6 @@ export class LLMRouter {
 
     // 3: Fallback to LLM
     this.onTrace?.({ stage: "llm_generation", query: normalized });
-    const llmStart = Date.now();
     const llmRes = await this.llmProvider.generate(prompt);
     const answer = llmRes.text;
 

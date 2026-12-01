@@ -30,7 +30,6 @@
     "@google/genai": "^2.17.0",
     "@supabase/supabase-js": "^2.112.3",
     "@upstash/redis": "^1.38.2",
-    "@xenova/transformers": "^2.17.2",
     "langfuse": "^3.38.20",
     "lucide-react": "^1.31.0",
     "next": "16.3.0",
@@ -38,6 +37,7 @@
     "react-dom": "19.2.8"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",

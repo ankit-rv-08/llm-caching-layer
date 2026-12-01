@@ -1,55 +1,37 @@
-# Benchmark Results: 1,000 Quora Question Pairs (all-MiniLM-L6-v2)
+# Benchmark Results: 1,000 Unfiltered Quora Question Pairs (Xenova/all-MiniLM-L6-v2)
 
-**Embedding Model:** HuggingFace `sentence-transformers/all-MiniLM-L6-v2` (384-dimensional dense vectors)  
-**Dataset:** 1,000 authentic pairs from the Quora Question Pairs (QQP) dataset  
-- **500 True Paraphrase Pairs (`is_duplicate = 1`)**  
-- **500 Non-Duplicate Lookalike Pairs (`is_duplicate = 0`)**  
-**Workload Composition:** 1,350 evaluated queries (250 exact repeats, 500 semantic paraphrases, 500 hard negative lookalikes, 100 novel queries)  
-**Latency Methodology:** Cache latency is **real measured execution time** (local lookup, cosine vector search, normalization). Baseline latency is labeled as **simulated latency based on theoretical remote API calls (~850ms - 1,100ms)**.
-
----
-
-## 1. Resolution of the Contradiction: Why Mock Embeddings Produced Inverted Results
-
-In naive or mock hash-based embeddings, similarity is derived from character n-gram overlaps or random hash collisions. This produced a mathematical anomaly where:
-- Genuine semantic paraphrases with completely different surface wording (e.g., *"How can I shed pounds?"* vs. *"What is the best way to lose weight?"*) had **0% overlap**, dropping semantic hits to 0%.
-- Unrelated questions that happened to share common boilerplate words (e.g. *"What is the best way to..."*) experienced hash collisions exceeding 0.80, generating a **4.3% false hit rate**.
-
-Replacing mock embeddings with **HuggingFace's real `all-MiniLM-L6-v2` transformer model** restores genuine semantic geometry:
-- True paraphrases consistently achieve cosine similarities of **0.82 to 0.97**.
-- Non-duplicate lookalikes have a natural similarity spread from **0.40 to 0.91**.
-- At the **0.92 threshold**, false hits drop to strictly **0.0%**, confirming 0.92 as the safe operational boundary.
+**Embedding Model:** `Xenova/all-MiniLM-L6-v2` (384-dimensional dense vectors, synchronous inference in Node.js via `@huggingface/transformers`)  
+**Dataset:** 1,000 unfiltered pairs from `SetFit/qqp` (500 duplicate pairs, 500 non-duplicate pairs)  
+**Evaluation Stream:** 1350 queries (250 exact repeats, 500 duplicate paraphrases, 500 non-duplicate queries, 100 novel queries)  
+**False-Hit Denominator:** `falseHits / 500 non-duplicate queries`  
+**Cost Saved Formula:** `(validHits / totalQueries) * 100` under uniform per-query cost  
+**Latency:** Real measured execution time in Node.js, including synchronous query embedding for every Tier 1 miss.
 
 ---
 
-## 2. Production Performance (Default Threshold = 0.92)
+## Summary at Threshold = 0.92
 
-| Metric | Measured Real Value | Operational Meaning |
-| :--- | :--- | :--- |
-| **Exact Hit Rate** | **18.9%** (255/1350) | Tier 1 exact string match hits served from Redis KV store |
-| **Semantic Hit Rate** | **17.3%** (234/1350) | Tier 2 genuine paraphrases safely answered from vector store |
-| **FALSE-HIT Rate** | **0%** (0/1350) | Strict 0.0% false-hit guarantee on lookalikes |
-| **Total Cache Hit Rate** | **36.2%** | Total user queries answered without invoking the core LLM |
-| **Cost Saved ($)** | **$0.007073** | Direct API generation cost avoided |
-| **Cost Saved (%)** | **35.8%** | Total LLM billing reduction across workload |
-| **Tokens Saved** | **28,285 tokens** | Cumulative prompt and completion tokens eliminated |
-| **Real Cache p50 Latency** | **0.93 ms** | Real median cache round-trip execution latency |
-| **Real Cache p95 Latency** | **1.34 ms** | Real 95th percentile cache round-trip execution latency |
-| **Real Cache p99 Latency** | **1.96 ms** | Real 99th percentile cache round-trip execution latency |
-| **Simulated Baseline p95** | **962 ms** | Simulated baseline latency based on theoretical remote API calls |
+| Metric | Measured Value |
+| :--- | :--- |
+| **Exact Hit Rate** | 19% (257/1350) |
+| **Semantic Hit Rate** | 13% (176/1350) |
+| **False-Hit Rate (over 500 non-duplicates)** | 3.6% (18/500) |
+| **Total Hit Rate** | 32.1% (433/1350) |
+| **Cost Saved** | 32.1% |
+| **Cache-Hit p50 Latency** | 0 ms |
+| **Cache-Hit p95 Latency** | 10.14 ms |
+| **Semantic-Hit p95 Latency (incl. sync embedding)** | 14.99 ms |
 
 ---
 
-## 3. Threshold Sweep (0.80 to 0.98): Hit-Rate vs. False-Hit Tradeoff
+## Threshold Sweep (0.80 - 0.98)
 
-| Threshold | Exact Hit Rate | Semantic Hit Rate | FALSE-HIT Rate | Total Hit Rate | Cost Saved (%) | Real p95 Latency (Cached) | Baseline p95 (Simulated) | Tradeoff Profile |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **0.80** | 18.9% | 36.7% | **7%** | 55.6% | 61.8% | 1.03 ms | 962 ms | HIGH RISK: Excessive false positives |
-| **0.85** | 18.9% | 31.9% | **3.8%** | 50.7% | 53.9% | 1.07 ms | 962 ms | MODERATE RISK: Occasional false matches |
-| **0.88** | 18.9% | 26.1% | **1.8%** | 45% | 46.2% | 1.28 ms | 962 ms | MODERATE RISK: Occasional false matches |
-| **0.90** | 18.9% | 22.1% | **0.7%** | 41% | 41.2% | 1.54 ms | 962 ms | MODERATE RISK: Occasional false matches |
-| **0.92** | 18.9% | 17.3% | **0%** | 36.2% | 35.8% | 1.34 ms | 962 ms | RECOMMENDED: Optimal safety (0.0% False Hits) |
-| **0.95** | 18.9% | 11% | **0%** | 29.9% | 29.5% | 1.62 ms | 962 ms | Safe (Zero false hits) |
-| **0.98** | 18.9% | 3.6% | **0%** | 22.5% | 22.3% | 1.59 ms | 962 ms | Safe (Zero false hits) |
-
-*Measured and generated by `/benchmarks/run.ts` using real `sentence-transformers/all-MiniLM-L6-v2` embeddings on 1,000 QQP pairs.*
+| Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of 500 non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 | Cache-Hit p95 | Semantic-Hit p95 (incl. embedding) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 0.80 | 19% | 29% | 22.6% (113/500) | 48.1% | 48.1% | 3.58 ms | 8.29 ms | 9.42 ms |
+| 0.85 | 19% | 23.6% | 14.4% (72/500) | 42.7% | 42.7% | 4.19 ms | 12.85 ms | 17.69 ms |
+| 0.88 | 19% | 19.2% | 9% (45/500) | 38.2% | 38.2% | 3.09 ms | 6.19 ms | 8.85 ms |
+| 0.90 | 19% | 16.1% | 6% (30/500) | 35.2% | 35.2% | 0.01 ms | 7.39 ms | 8.44 ms |
+| 0.92 | 19% | 13% | 3.6% (18/500) | 32.1% | 32.1% | 0 ms | 10.14 ms | 14.99 ms |
+| 0.95 | 19% | 8.1% | 1.4% (7/500) | 27.2% | 27.2% | 0 ms | 11.59 ms | 16.82 ms |
+| 0.98 | 19% | 2.6% | 0% (0/500) | 21.6% | 21.6% | 0 ms | 6.91 ms | 26.85 ms |

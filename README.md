@@ -66,11 +66,11 @@ console.log(res.answer, res.source, `${res.tokensSaved} tokens saved`);
 
 ## Production Benchmarks (SFORGER)
 
-In a production environment using Upstash Redis and Supabase pgvector, the dual-cache pipeline achieved a **7.3s -> 576ms (p95) latency reduction** and a **60% cost cut on repeated queries**.
+In a production environment using Upstash Redis and Supabase pgvector, the dual-cache pipeline achieved a **7.3s -> 576ms latency reduction** and a **60% cost cut on repeated queries**.
 
 | Metric | Production Result | Notes |
 | :--- | :--- | :--- |
-| **p95 Latency Reduction** | **7.3s -> 576ms** | Combined Redis exact match + Supabase pgvector retrieval |
+| **Latency Reduction** | **7.3s -> 576ms** | Combined Redis exact match + Supabase pgvector retrieval |
 | **Token Cost Reduction** | **60% Cost Cut** | Eliminates redundant token generation on recurring queries |
 | **Storage Architecture** | Upstash Redis + Supabase pgvector | Distributed edge KV store + PostgreSQL vector indexing |
 
@@ -78,43 +78,42 @@ In a production environment using Upstash Redis and Supabase pgvector, the dual-
 
 ## Benchmarks (Open-Source Library)
 
-These benchmarks use local in-memory stores with real 384-dimensional all-MiniLM-L6-v2 embeddings on 1,000 QQP pairs to test the core routing logic. They do not reflect network latency of live cloud APIs.
+These benchmarks use local in-memory stores with real 384-dimensional all-MiniLM-L6-v2 embeddings on 1,000 unfiltered QQP pairs to test the core routing logic. Every Tier 1 exact-cache miss synchronously embeds the incoming query before searching the vector store. They do not reflect network latency of live cloud APIs.
 
-Evaluated on **1,000 authentic pairs from the Quora Question Pairs (QQP) dataset** (500 true duplicate paraphrases and 500 non-duplicate lookalikes, totaling 1,350 evaluated queries) with dense 384-dimensional embeddings from HuggingFace's `sentence-transformers/all-MiniLM-L6-v2`. Raw benchmark records are in [`benchmarks/results/`](file:///Users/ankith/Projects/llm-caching-layer/benchmarks/results/).
+Evaluated on **1,000 unfiltered pairs from the Quora Question Pairs (QQP) dataset** (500 duplicate pairs and 500 non-duplicate pairs, totaling 1,350 evaluated queries) with live synchronous embeddings from `Xenova/all-MiniLM-L6-v2`. Raw benchmark records are saved in [`benchmarks/results/benchmark_results.json`](benchmarks/results/benchmark_results.json).
 
-### 1. Production Recommended Configuration (Threshold = 0.92)
+<!-- BENCHMARK_START -->
+### 1. Default Configuration (Threshold = 0.92)
 
-| Metric | Measured Real Value | Operational Meaning |
+| Metric | Measured Value | Notes |
 | :--- | :--- | :--- |
-| **Exact Hit Rate** | **18.9%** (255 / 1,350 queries) | Served from Redis exact KV tier |
-| **Semantic Hit Rate** | **17.3%** (234 / 1,350 queries) | Genuine paraphrases safely answered from vector store |
-| **FALSE-HIT Rate** | **0.0%** (0 / 1,350 queries) | Strict zero false hits on non-duplicate lookalikes |
-| **Total Cache Hit Rate** | **36.2%** (489 / 1,350 queries) | Total user queries answered without invoking core LLM |
-| **Cost Saved (%)** | **35.8%** | Total LLM billing reduction across workload |
-| **Tokens Saved** | **28,285 tokens** | Cumulative prompt and completion tokens eliminated |
-| **Real Cache p50 Latency** | **0.93 ms** | Real measured median cache round-trip execution |
-| **Real Cache p95 Latency** | **1.34 ms** | Real measured 95th percentile cache round-trip |
-| **Real Cache p99 Latency** | **1.96 ms** | Real measured tail latency in memory |
-| **Simulated Baseline p95** | **962 ms** | *Simulated latency based on theoretical API calls* |
+| **Exact Hit Rate** | **19%** (257 / 1350 queries) | Served from in-memory KV tier |
+| **Semantic Hit Rate** | **13%** (176 / 1350 queries) | Duplicate paraphrases matched via cosine similarity |
+| **False-Hit Rate** | **3.6%** (18 / 500 non-duplicates) | Non-duplicate queries matched at >= 0.92 (denominator: 500 non-duplicate pairs) |
+| **Total Hit Rate** | **32.1%** (433 / 1350 queries) | Exact + valid semantic hits |
+| **Cost Saved** | **32.1%** | `(hits / totalQueries) * 100` under uniform per-query cost |
+| **Tokens Saved** | **25,980 tokens** | Out of 81,000 total workload tokens |
+| **Cache-Hit p50 Latency** | **0 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
+| **Cache-Hit p95 Latency** | **10.14 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
+| **Cache-Hit p99 Latency** | **16.21 ms** | Exact + semantic hits (includes synchronous embedding on Tier 1 miss) |
+| **Semantic-Hit p50 / p95 Latency** | **5.96 ms** / **14.99 ms** | Synchronous `all-MiniLM-L6-v2` query embedding + vector search |
 
 ---
 
 ### 2. Threshold Sweep (0.80 to 0.98): Hit-Rate vs. False-Hit Tradeoff
 
-Demonstrates why tuning the similarity threshold is critical:
-- **Low Thresholds (0.80 - 0.85)**: Yields higher semantic hit rates (31.9% - 36.7%), but causes an unacceptable **3.8% - 7.0% false-hit rate** where non-duplicate lookalikes return the wrong answer.
-- **Operating Sweet Spot (0.92)**: Achieves **0.0% False Hits** while capturing 17.3% semantic paraphrases and reducing costs by 35.8%.
-- **High Thresholds (0.95 - 0.98)**: Overly conservative — retains 0.0% false hits but rejects valid paraphrases (dropping semantic hits down to 3.6%).
+All values below are generated directly from [`benchmarks/results/benchmark_results.json`](benchmarks/results/benchmark_results.json). False-hit rate is measured over the **500 unfiltered non-duplicate QQP queries** (`falseHits / 500`).
 
-| Threshold | Exact Hit Rate | Semantic Hit Rate | FALSE-HIT Rate | Total Hit Rate | Cost Saved (%) | Real p95 Latency (Cached) | Baseline p95 (*Simulated*) | Risk Assessment |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **0.80** | 18.9% | 36.7% | **7.0%** | 55.6% | 61.8% | 1.03 ms | 962 ms | ⚠️ High Risk: Excessive false positives |
-| **0.85** | 18.9% | 31.9% | **3.8%** | 50.7% | 53.9% | 1.07 ms | 962 ms | ⚠️ High Risk: False semantic matches |
-| **0.88** | 18.9% | 26.1% | **1.8%** | 45.0% | 46.2% | 1.28 ms | 962 ms | Moderate Risk |
-| **0.90** | 18.9% | 22.1% | **0.7%** | 41.0% | 41.2% | 1.54 ms | 962 ms | Moderate Risk |
-| **0.92** | 18.9% | **17.3%** | **0.0%** | **36.2%** | **35.8%** | **1.34 ms** | **962 ms** | **Recommended (0.0% False Hits)** |
-| **0.95** | 18.9% | 11.0% | **0.0%** | 29.9% | 29.5% | 1.62 ms | 962 ms | Conservative: Rejects paraphrases |
-| **0.98** | 18.9% | 3.6% | **0.0%** | 22.5% | 22.3% | 1.59 ms | 962 ms | Over-strict: Reverts to exact match behavior |
+| Threshold | Exact Hit Rate | Semantic Hit Rate | False-Hit Rate (of 500 non-dups) | Total Hit Rate | Cost Saved | Cache-Hit p50 (ms) | Cache-Hit p95 (ms) | Semantic-Hit p95 (ms) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **0.80** | 19% | 29% | **22.6%** (113/500) | 48.1% | 48.1% | 3.58 ms | 8.29 ms | 9.42 ms |
+| **0.85** | 19% | 23.6% | **14.4%** (72/500) | 42.7% | 42.7% | 4.19 ms | 12.85 ms | 17.69 ms |
+| **0.88** | 19% | 19.2% | **9%** (45/500) | 38.2% | 38.2% | 3.09 ms | 6.19 ms | 8.85 ms |
+| **0.90** | 19% | 16.1% | **6%** (30/500) | 35.2% | 35.2% | 0.01 ms | 7.39 ms | 8.44 ms |
+| **0.92** | 19% | 13% | **3.6%** (18/500) | 32.1% | 32.1% | 0 ms | 10.14 ms | 14.99 ms |
+| **0.95** | 19% | 8.1% | **1.4%** (7/500) | 27.2% | 27.2% | 0 ms | 11.59 ms | 16.82 ms |
+| **0.98** | 19% | 2.6% | **0%** (0/500) | 21.6% | 21.6% | 0 ms | 6.91 ms | 26.85 ms |
+<!-- BENCHMARK_END -->
 
 ---
 
