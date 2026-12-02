@@ -48,3 +48,5 @@ Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (
 | 0.92 | 18.7% | 12.4% | 6.0% (30/500) | 33.6% (168/500) | 44 (30+14+0) | 31.2% | 31.2% | 4.92 ms | 6.41 ms |
 | 0.95 | 18.7% | 7.0% | 2.8% (14/500) | 18.8% (94/500) | 23 (14+9+0) | 25.7% | 25.7% | 4.87 ms | 6.82 ms |
 | 0.98 | 18.7% | 2.8% | 0.8% (4/500) | 7.6% (38/500) | 6 (4+2+0) | 21.6% | 21.6% | 5.84 ms | 8.04 ms |
+
+> **Note:** QQP contains crowd-sourcing label noise. Some flagged 'false hits' are semantically valid answers. Therefore, the reported paraphrase recall is a lower bound, and the false-hit rate is an upper bound.

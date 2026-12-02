@@ -437,6 +437,8 @@ Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (
     summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate.toFixed(1)}% | ${r.trueSemanticHitRate.toFixed(1)}% | ${r.falseHitRate.toFixed(1)}% (${r.nonDuplicateFalseHits}/${r.nonDuplicateQueries}) | ${r.paraphraseRecall.toFixed(1)}% (${r.trueSemanticHits}/${r.duplicateQueries}) | ${r.falseHits} (${r.nonDuplicateFalseHits}+${r.wrongDuplicateFalseHits}+${r.novelFalseHits}) | ${r.totalHitRate.toFixed(1)}% | ${r.costSavedPercent.toFixed(1)}% | ${r.semanticHitLatencyMs.p50.toFixed(2)} ms | ${r.semanticHitLatencyMs.p95.toFixed(2)} ms |\n`;
   }
 
+  summaryMd += `\n> **Note:** QQP contains crowd-sourcing label noise. Some flagged 'false hits' are semantically valid answers. Therefore, the reported paraphrase recall is a lower bound, and the false-hit rate is an upper bound.\n`;
+
   fs.writeFileSync(path.join(resultsDir, "summary.md"), summaryMd);
 
   console.log("\n==================================================================");
