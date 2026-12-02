@@ -18,23 +18,23 @@ A production-grade, modular dual-tier caching and routing engine for Large Langu
 
 ```mermaid
 flowchart TD
-    UserQuery([Incoming Query]) --> Normalize[String Normalization]
+    UserQuery(["Incoming Query"]) --> Normalize["String Normalization"]
     
-    Normalize --> Tier1{Tier 1: Exact Cache\nUpstash Redis}
-    Tier1 -- Exact Hit --> ReturnExact[Return Cached Answer\n< 2ms | $0 Cost]
+    Normalize --> Tier1{"Tier 1: Exact Cache<br/>Upstash Redis"}
+    Tier1 -- "Exact Hit" --> ReturnExact["Return Cached Answer<br/>&lt; 2ms - $0 Cost"]
     
-    Tier1 -- Miss --> Embed[Generate Vector Embedding]
-    Embed --> Tier2{Tier 2: Semantic Cache\nSupabase pgvector}
+    Tier1 -- "Miss" --> Embed["Generate Vector Embedding"]
+    Embed --> Tier2{"Tier 2: Semantic Cache<br/>Supabase pgvector"}
     
-    Tier2 -- Similarity >= Threshold --> ReturnSemantic[Return Semantic Hit\nSafe Match | $0 Cost]
+    Tier2 -- "Similarity >= Threshold" --> ReturnSemantic["Return Semantic Hit<br/>Safe Match - $0 Cost"]
     
-    Tier2 -- Miss / Below Threshold --> CallLLM[Invoke Fallback LLM\ne.g., Gemini / OpenAI]
+    Tier2 -- "Miss / Below Threshold" --> CallLLM["Invoke Fallback LLM<br/>e.g., Gemini / OpenAI"]
     
-    CallLLM --> ReturnFresh[Return Fresh Response to User]
+    CallLLM --> ReturnFresh["Return Fresh Response to User"]
     
-    CallLLM -.->|Decoupled Async Write| BgWrite[Background Worker]
-    BgWrite -.-> SetRedis[(Update Redis KV)]
-    BgWrite -.-> SetVector[(Insert Vector Embeddings)]
+    CallLLM -.->|"Decoupled Async Write"| BgWrite["Background Worker"]
+    BgWrite -.-> SetRedis[("Update Redis KV")]
+    BgWrite -.-> SetVector[("Insert Vector Embeddings")]
 ```
 
 ### Decoupled Async Background Write Path
