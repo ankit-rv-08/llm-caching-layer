@@ -437,7 +437,7 @@ Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (
     summaryMd += `| ${r.threshold.toFixed(2)} | ${r.exactHitRate.toFixed(1)}% | ${r.trueSemanticHitRate.toFixed(1)}% | ${r.falseHitRate.toFixed(1)}% (${r.nonDuplicateFalseHits}/${r.nonDuplicateQueries}) | ${r.paraphraseRecall.toFixed(1)}% (${r.trueSemanticHits}/${r.duplicateQueries}) | ${r.falseHits} (${r.nonDuplicateFalseHits}+${r.wrongDuplicateFalseHits}+${r.novelFalseHits}) | ${r.totalHitRate.toFixed(1)}% | ${r.costSavedPercent.toFixed(1)}% | ${r.semanticHitLatencyMs.p50.toFixed(2)} ms | ${r.semanticHitLatencyMs.p95.toFixed(2)} ms |\n`;
   }
 
-  summaryMd += `\n> **Note:** QQP contains crowd-sourcing label noise. Some flagged 'false hits' are semantically valid answers. Therefore, the reported paraphrase recall is a lower bound, and the false-hit rate is an upper bound.\n`;
+  summaryMd += `\n> **Note:** QQP contains crowd-sourcing label noise, and strict paired-ID scoring also flags cross-pair wrong-duplicate hits that are actually near-equivalent questions in the dataset (for example, *"How do I improve my English writing skills?"* matching *"how can i improve my english writing skills?"* at 0.997 cosine similarity, or *"Why does Quora always mark my questions as needing improvement?"* matching *"why does quora mark my questions as needing improvement?"* at 0.986, alongside genuine entity mismatches such as Syrian Desert vs. Gibson Desert). Some flagged 'false hits' are therefore semantically valid answers, so the reported paraphrase recall is a lower bound and the false-hit rate is an upper bound.\n`;
 
   fs.writeFileSync(path.join(resultsDir, "summary.md"), summaryMd);
 

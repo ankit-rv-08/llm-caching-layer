@@ -131,7 +131,7 @@ Workload: 250 exact repeats (18.5%), 500 paraphrases (37%), 500 non-duplicates (
 | **0.95** | 18.7% | 7.0% | **2.8%** (14/500) | **18.8%** (94/500) | 23 (14+9+0) | 25.7% | 25.7% | 4.87 ms | 6.82 ms |
 | **0.98** | 18.7% | 2.8% | **0.8%** (4/500) | **7.6%** (38/500) | 6 (4+2+0) | 21.6% | 21.6% | 5.84 ms | 8.04 ms |
 
-> **Note:** QQP contains crowd-sourcing label noise. Some flagged 'false hits' are semantically valid answers. Therefore, the reported paraphrase recall is a lower bound, and the false-hit rate is an upper bound.
+> **Note:** QQP contains crowd-sourcing label noise, and strict paired-ID scoring also flags cross-pair wrong-duplicate hits that are actually near-equivalent questions in the dataset (for example, *"How do I improve my English writing skills?"* matching *"how can i improve my english writing skills?"* at 0.997 cosine similarity, or *"Why does Quora always mark my questions as needing improvement?"* matching *"why does quora mark my questions as needing improvement?"* at 0.986, alongside genuine entity mismatches such as Syrian Desert vs. Gibson Desert). Some flagged 'false hits' are therefore semantically valid answers, so the reported paraphrase recall is a lower bound and the false-hit rate is an upper bound.
 <!-- BENCHMARK_END -->
 
 ---
