@@ -169,4 +169,5 @@ npm run build:lib
 
 # Build Next.js telemetry dashboard
 npm run build
+....
 ```
